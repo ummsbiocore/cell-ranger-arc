@@ -12,5 +12,5 @@ See <a href="https://www.10xgenomics.com/support/software/cell-ranger-arc/latest
 
 2)  A library configuration file which contains sample information. **Requirements:** 
   * Tab-delimited
-  * **input_name**, **group**, and **library_type** columns are required in this order.
+  * **input_name**, **file1** , **file2** , **file3** , **group**, and **library_type** columns are required in this order.
   * For every sample, there should be two entries: One with a library type of "Gene Expression" and another with a library type of "Chromatin Accessibility".
