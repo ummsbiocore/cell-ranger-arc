@@ -32,15 +32,22 @@ if (!params.transcriptome){params.transcriptome = ""}
 // Stage empty file to be used as an optional input where required
 ch_empty_file_1 = file("$baseDir/.emptyfiles/NO_FILE_1", hidden:true)
 
-g_1_0_g_6 = file(params.reads, type: 'any')
+if (params.reads){
+Channel
+	.fromFilePairs( params.reads,checkExists:true , size: params.mate == "single" ? 1 : params.mate == "pair" ? 2 : params.mate == "triple" ? 3 : params.mate == "quadruple" ? 4 : -1 ) 
+	.set{g_1_0_g_6}
+  } else {  
+	g_1_0_g_6 = Channel.empty()
+ }
+
 Channel.value(params.mate).set{g_2_1_g_6}
-g_9_2_g_6 = file(params.configuration, type: 'any')
+Channel.value(params.configuration).set{g_9_2_g_6}
 g_12_0_g_16 = params.transcriptome && file(params.transcriptome, type: 'any').exists() ? file(params.transcriptome, type: 'any') : ch_empty_file_1
 
 //* autofill
 if ($HOSTNAME == "default"){
-    $CPU  = 4
-    $MEMORY = 32 
+    $CPU  = 1
+    $MEMORY = 3
 }
 //* platform
 //* platform
@@ -49,21 +56,39 @@ if ($HOSTNAME == "default"){
 process prepare_cellranger_arc {
 
 input:
- path reads
+ tuple val(name), val(reads)
  val mate
- path configuration
+ val configuration
 
 output:
- path "*"  ,emit:g_6_directory00_g_10 
+ tuple val(group), val(name), val(reads), val(meta)  ,emit:g_6_reads00_g_10 
 
-container "python"
-stageInMode 'copy'
+exec:
+// "input_name","group","library_type"
 
-script:
+def lines = file(configuration).readLines()
 
-"""
-prepare_cellranger_arc.py --configuration ${configuration} --mate ${mate}
-"""
+
+def header = lines[0].split("\t")
+
+def rows   = lines[1..-1].collect { line ->
+    def cols = line.split("\t")
+    [header, cols].transpose().collectEntries()
+}
+
+// find the row in samplesheet for this sample
+def row = rows.find { it.input_name == name }
+if (!row)
+    throw new IllegalStateException("Sample '${name}' not found in samplesheet")
+
+group = row.group
+meta  = row
+
+
+
+
+
+
 }
 
 //* params.transcriptome =  ""  //* @input
@@ -111,7 +136,7 @@ publishDir params.outdir, mode: 'copy', saveAs: {filename -> if (filename =~ /${
 publishDir params.outdir, mode: 'copy', saveAs: {filename -> if (filename =~ /${sample}_filtered_feature_bc_matrix.h5$/) "filtered_feature_matrix/$filename"}
 publishDir params.outdir, mode: 'copy', saveAs: {filename -> if (filename =~ /${sample}_outs$/) "full_output/$filename"}
 input:
- path sample
+ tuple val(group), file(rnaseq), file(atacseq),val(meta)
  path ref
 
 output:
@@ -126,26 +151,33 @@ stageInMode 'copy'
 script:
 
 localmem = task.memory.toGiga()
+println group
+println "rnaseq: ${rnaseq}"
+println "atacseq: ${atacseq}"
+println meta
+
+
 
 """
-mv ${sample}/RNA .
-mv ${sample}/ATAC .
-rmdir ${sample}
+head $rnaseq
+mv ${group}/RNA .
+mv ${group}/ATAC .
+rmdir ${group}
 
 echo fastqs,sample,library_type > library.csv
-echo \$PWD/RNA,${sample},Gene Expression >> library.csv
-echo \$PWD/ATAC,${sample},Chromatin Accessibility >> library.csv
+echo \$PWD/RNA,${group},Gene Expression >> library.csv
+echo \$PWD/ATAC,${group},Chromatin Accessibility >> library.csv
 
 cellranger-arc count \
-	--id=${sample} \
+	--id=${group} \
 	--libraries=library.csv \
 	--reference=${ref} \
 	--localcores=${task.cpus} --localmem=${localmem}
 	
-cp ${sample}/outs/web_summary.html ${sample}_web_summary.html
-cp ${sample}/outs/raw_feature_bc_matrix.h5 ${sample}_raw_feature_bc_matrix.h5
-cp ${sample}/outs/filtered_feature_bc_matrix.h5 ${sample}_filtered_feature_bc_matrix.h5
-mv ${sample}/outs/ ${sample}_outs
+cp ${sample}/outs/web_summary.html ${group}_web_summary.html
+cp ${sample}/outs/raw_feature_bc_matrix.h5 ${group}_raw_feature_bc_matrix.h5
+cp ${sample}/outs/filtered_feature_bc_matrix.h5 ${group}_filtered_feature_bc_matrix.h5
+mv ${sample}/outs/ ${group}_outs
 """
 }
 
@@ -153,8 +185,8 @@ mv ${sample}/outs/ ${sample}_outs
 workflow {
 
 
-prepare_cellranger_arc(g_1_0_g_6.collect(),g_2_1_g_6,g_9_2_g_6)
-g_6_directory00_g_10 = prepare_cellranger_arc.out.g_6_directory00_g_10
+prepare_cellranger_arc(g_1_0_g_6.map{ name, reads -> def uris = reads*.toUriString(); tuple(name, uris) },g_2_1_g_6,g_9_2_g_6)
+g_6_reads00_g_10 = prepare_cellranger_arc.out.g_6_reads00_g_10
 
 
 
@@ -162,7 +194,7 @@ cellranger_ref_checker(g_12_0_g_16)
 g_16_reference01_g_10 = cellranger_ref_checker.out.g_16_reference01_g_10
 
 
-Cellranger_ARC_count(g_6_directory00_g_10.flatten(),g_16_reference01_g_10)
+Cellranger_ARC_count(g_6_reads00_g_10.groupTuple().map{ group, rnaseq, ataqseq, meta -> tuple(group, rnaseq.flatten().collect { f -> file(f) }, atacseq.flatten().collect { f -> file(f) }, meta) },g_16_reference01_g_10)
 g_10_outputHTML00 = Cellranger_ARC_count.out.g_10_outputHTML00
 g_10_h5_file11 = Cellranger_ARC_count.out.g_10_h5_file11
 g_10_h5_file22 = Cellranger_ARC_count.out.g_10_h5_file22
