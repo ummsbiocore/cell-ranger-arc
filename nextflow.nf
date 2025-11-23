@@ -25,10 +25,22 @@ def pathChecker(input, path, type){
 }
 	return [cmd,input]
 }
+if (!params.rna_seq_reads){params.rna_seq_reads = ""} 
+if (!params.atac_seq_reads){params.atac_seq_reads = ""} 
 if (!params.configuration){params.configuration = ""} 
 if (!params.transcriptome){params.transcriptome = ""} 
 
-Channel.value(params.configuration).set{g_9_0_g_6}
+if (params.rna_seq_reads){ 
+   Channel.fromPath(params.rna_seq_reads, type: 'any').toSortedList().set{g_1_0_g_6}
+} else {
+	g_1_0_g_6 = Channel.empty()
+}
+if (params.atac_seq_reads){ 
+   Channel.fromPath(params.atac_seq_reads, type: 'any').toSortedList().set{g_2_1_g_6}
+} else {
+	g_2_1_g_6 = Channel.empty()
+}
+Channel.value(params.configuration).set{g_9_2_g_6}
 g_12_1_g_10 = file(params.transcriptome, type: 'any')
 
 //* autofill
@@ -43,42 +55,76 @@ if ($HOSTNAME == "default"){
 process prepare_cellranger_arc {
 
 input:
+ tuple val(rnaseqname), val(rnaseq)
+ tuple val(atacseqname), val(atacseq)
  val configuration
 
 output:
  val mergedList  ,emit:g_6_directory00_g_10 
 
 exec:
-// "input_name","file1","file2","file3","group","library_type"
+// "input_name","group","library_type"
 
 def lines = file(configuration).readLines()
+
+
 def header = lines[0].split("\t")
+
 def rows   = lines[1..-1].collect { line ->
     def cols = line.split("\t")
     [header, cols].transpose().collectEntries()
 }
 
+println "tows ${rows}"
+
+println "rnaseq ${rnaseq}"
+println "atacseq ${atacseq}"
+
 
 mergedList = []
-for (i = 0; i <rows.size(); i++) {
-   def input_name = rows[i].input_name
-   def library_type = rows[i].library_type
-   def group = rows[i].group
-   def file1 =  rows[i].file1 ? file(rows[i].file1, type: 'any') : ""
-   def file2 =  rows[i].file2 ? file(rows[i].file2, type: 'any') : ""
-   def file3 =  rows[i].file3 ? file(rows[i].file3, type: 'any') : ""
-   def groupedTuple = []
-   if (file1 && file2 && file3){
-       groupedTuple = tuple(file1,file2,file3)
-   } else if (file1 && file2){
-       groupedTuple = tuple(file1,file2)
-   } else {
-       throw new IllegalStateException("file1 and file2 column not found for line in samplesheet: ${rows[i]}")
-   }
+for (int i = 0; i < rows.size(); i++) {
+    def row          = rows[i]
+    def input_name   = row.input_name
+    def library_type = row.library_type
+    def group        = row.group
 
-  mergedList.add( tuple(group, groupedTuple, rows[i]) )
+def rnaseqList = rnaseq.flatten()
+def atacseqList = atacseq.flatten()
+
+def fileList = (rnaseqList + atacseqList).flatten()
+
+    def r1Path = fileList.find { it.endsWith("${input_name}.R1.fastq.gz") }
+    def r2Path = fileList.find { it.endsWith("${input_name}.R2.fastq.gz") }
+    def r3Path = fileList.find { it.endsWith("${input_name}.R3.fastq.gz") }  
+
+    if (!r1Path || !r2Path) {
+        throw new IllegalStateException(
+            "Could not find both R1 and R2 for input_name=${input_name} in rnaseq list: ${rnaseqList}"
+        )
+    }
+
+
+
+    def file1 = file(r1Path)
+    def file2 = file(r2Path)
+    def file3 = r3Path ? file(r3Path) : null
+
+    row.file1 = r1Path?.toString()
+    row.file2 = r2Path?.toString()
+    row.file3 = r3Path?.toString()
+
+    def groupedTuple
+    if (file1 && file2 && file3) {
+        groupedTuple = tuple(file1, file2, file3)
+    } else if (file1 && file2) {
+        groupedTuple = tuple(file1, file2)
+    } else {
+        throw new IllegalStateException("file1 and file2 column not found for line in samplesheet: ${row}")
+    }
+
+    // keep the enriched row as meta
+    mergedList.add( tuple(group, groupedTuple, row) )
 }
-
 
 
 
@@ -171,7 +217,7 @@ mv ${group}/outs/ ${group}_outs
 workflow {
 
 
-prepare_cellranger_arc(g_9_0_g_6)
+prepare_cellranger_arc(g_1_0_g_6.collect().map { list -> def uris = list.collect { it.toUriString() }; return tuple('rna', uris)},g_2_1_g_6.collect().map { list -> def uris = list.collect { it.toUriString() }; return tuple('atac', uris)},g_9_2_g_6)
 g_6_directory00_g_10 = prepare_cellranger_arc.out.g_6_directory00_g_10
 
 
