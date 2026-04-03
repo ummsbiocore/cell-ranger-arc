@@ -158,7 +158,7 @@ output:
  path "${group}_outs"  ,emit:g_10_directory33 
 
 disk { 1000.GB * task.attempt }
-container 'quay.io/viascientific/cellranger-arc:1.0.0'
+container 'quay.io/ummsbiocore/cellranger-arc:1.0.0'
 
 script:
 
